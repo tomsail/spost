@@ -22,6 +22,7 @@ def to_zarr(
     clevel: int = 3,
     overwrite: Annotated[bool, cyclopts.Parameter(negative=())] = False,
     exclude_last: int = 0,
+    mask_missing: bool = True,
 ):
     """
     Convert SCHISM output to Zarr format.
@@ -40,7 +41,11 @@ def to_zarr(
     output
         Output zarr path. Defaults to {input_path}/{input_path.stem}.zarr.
     variables
-        Which variables to include.
+        Which variables to include. Accepts repeated/space separated values
+        (``--variables elevation salinity``) as well as a single
+        comma-separated token (``--variables elevation,salinity``).
+        Names absent from the run are skipped (with a warning) when using
+        the default ``all``.
     workers
         Number of parallel workers.
     node_chunk
@@ -55,12 +60,19 @@ def to_zarr(
         Drop the last N files of each pattern (out2d_*.nc, salinity_*.nc, ...)
         from the natsorted glob. Useful when the most recent SCHISM segment is
         still being written and the trailing file is truncated/corrupted.
+    mask_missing
+        Convert the sentinel declared by the source variable's
+        ``missing_value``/``_FillValue`` attribute (e.g. 9.96921e+36 on
+        salinity/temperature) to NaN. Use ``--no-mask-missing`` to store the
+        raw values instead.
     """
+    from spost._to_zarr import normalize_variables
     from spost._to_zarr import to_zarr as _to_zarr
     from spost._to_zarr import VARIABLE_SPECS
 
-    if variables != ["all"]:
-        invalid = set(variables) - VARIABLE_SPECS.keys()
+    variables = normalize_variables(variables)
+    if "all" not in variables:
+        invalid = [v for v in variables if v not in VARIABLE_SPECS]
         if invalid:
             raise ValueError(f"Invalid variable(s): {invalid}. Valid options: {list(VARIABLE_SPECS)}")
     if output is None:
@@ -76,6 +88,7 @@ def to_zarr(
         clevel=clevel,
         overwrite=overwrite,
         exclude_last=exclude_last,
+        mask_missing=mask_missing,
     )
 
 

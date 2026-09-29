@@ -1,4 +1,5 @@
 import functools
+import logging
 import pathlib
 import typing as ty
 from collections.abc import Sequence
@@ -10,6 +11,8 @@ import zarr.codecs
 
 from ._utils import open_schism_output
 from ._utils import sanitize_attrs
+
+logger = logging.getLogger(__name__)
 
 
 STATIC_VARIABLES = [
@@ -67,6 +70,191 @@ VARIABLE_SPECS: dict[str, VariableSpec] = {
     },
 }
 
+# Alternative netCDF names seen across SCHISM versions/output formats. The
+# canonical name in VARIABLE_SPECS is tried first, then these, then the CF
+# ``standard_name`` lookup below. This keeps older outputs working while
+# supporting newer CF-1.12 style out2d/salinity/temperature files.
+NC_VARIABLE_ALIASES: dict[str, tuple[str, ...]] = {
+    "elevation": ("elev",),
+    "depth_average_velocity_x": (
+        "depthAverageVelocityX",
+        "depthAverageVelU",
+        "depth_average_velocity_x",
+    ),
+    "depth_average_velocity_y": (
+        "depthAverageVelocityY",
+        "depthAverageVelV",
+        "depth_average_velocity_y",
+    ),
+    "salinity": ("salt",),
+    "temperature": ("temp",),
+}
+
+# CF ``standard_name`` fallbacks: the newer writer is CF compliant, so a
+# variable can still be identified from metadata if it was renamed.
+NC_STANDARD_NAMES: dict[str, tuple[str, ...]] = {
+    "elevation": ("sea_surface_height_above_geoid",),
+    "depth_average_velocity_x": (
+        "barotropic_eastward_sea_water_velocity",
+        "barotropic_sea_water_x_velocity",
+    ),
+    "depth_average_velocity_y": (
+        "barotropic_northward_sea_water_velocity",
+        "barotropic_sea_water_y_velocity",
+    ),
+    "salinity": ("sea_water_salinity",),
+    "temperature": ("sea_water_temperature",),
+}
+
+# Attributes holding the sentinel used for missing data by the SCHISM writer.
+_MISSING_VALUE_ATTRS = ("missing_value", "_FillValue")
+
+
+def normalize_variables(variables: Sequence[str] | str | None) -> list[str]:
+    """Normalize a variable selection to a list of canonical keys.
+
+    Accepts comma/whitespace separated tokens (``"elevation,salinity"``, as
+    produced by quoting the CLI argument or by a TOML config entry) as well as
+    the already-split form (``["elevation", "salinity"]``). Order is preserved
+    and duplicates dropped. ``None``/empty means ``["all"]``.
+    """
+    if variables is None:
+        return ["all"]
+    if isinstance(variables, str):
+        variables = [variables]
+    out: list[str] = []
+    for token in variables:
+        for part in str(token).replace(",", " ").split():
+            if part not in out:
+                out.append(part)
+    return out or ["all"]
+
+
+def find_nc_variable(ds: xr.Dataset, variable: str) -> str | None:
+    """Locate the netCDF variable backing ``variable`` in ``ds``.
+
+    Resolution order: canonical name, known aliases, CF ``standard_name``.
+    Returns ``None`` when the variable is absent from the file.
+    """
+    spec = VARIABLE_SPECS[variable]
+    for name in (spec["nc_variable"], *NC_VARIABLE_ALIASES.get(variable, ())):
+        if name in ds.variables:
+            return name
+    wanted = {s.lower() for s in NC_STANDARD_NAMES.get(variable, ())}
+    if wanted:
+        for name, var in ds.variables.items():
+            if str(var.attrs.get("standard_name", "")).lower() in wanted:
+                return str(name)
+    return None
+
+
+def resolve_specs(
+    base_path: pathlib.Path,
+    variables: Sequence[str] | str | None,
+    exclude_last: int = 0,
+) -> list[tuple[str, VariableSpec]]:
+    """Resolve requested variables against what the run actually contains.
+
+    Returns ``(key, spec)`` pairs where ``spec["nc_variable"]`` is the concrete
+    name found in the files. With ``["all"]``, anything absent (e.g.
+    depth-averaged velocities that were not switched on in ``param.nml``, or a
+    run without salinity/temperature output) is skipped with a warning;
+    explicitly requested variables that are missing raise ``ValueError``.
+    """
+    keys = normalize_variables(variables)
+    select_all = "all" in keys
+    if select_all:
+        keys = list(VARIABLE_SPECS)
+    unknown = [k for k in keys if k not in VARIABLE_SPECS]
+    if unknown:
+        raise ValueError(f"Invalid variable(s): {unknown}. Valid options: {list(VARIABLE_SPECS)}")
+
+    datasets: dict[str, xr.Dataset | None] = {}
+    resolved: list[tuple[str, VariableSpec]] = []
+    missing: list[str] = []
+    try:
+        for key in keys:
+            spec = VARIABLE_SPECS[key]
+            pattern = spec["pattern"]
+            if pattern not in datasets:
+                try:
+                    datasets[pattern] = open_schism_output(base_path, pattern, exclude_last=exclude_last)
+                except FileNotFoundError:
+                    logger.warning("No files matching %r under %s", pattern, base_path)
+                    datasets[pattern] = None
+            ds = datasets[pattern]
+            nc_variable = None if ds is None else find_nc_variable(ds, key)
+            if nc_variable is None:
+                missing.append(key)
+                continue
+            resolved.append((key, ty.cast(VariableSpec, {**spec, "nc_variable": nc_variable})))
+    finally:
+        for ds in datasets.values():
+            if ds is not None:
+                ds.close()
+
+    if missing:
+        if select_all:
+            logger.warning("Skipping variables not present in %s: %s", base_path, missing)
+        else:
+            raise ValueError(f"Variable(s) not found in the SCHISM output under {base_path}: {missing}")
+    if not resolved:
+        raise ValueError(f"None of the requested variables were found under {base_path}")
+    return resolved
+
+
+def missing_value_sentinels(attrs: dict) -> list[float]:
+    """Missing-data sentinels declared by a SCHISM variable's attributes."""
+    sentinels: list[float] = []
+    for key in _MISSING_VALUE_ATTRS:
+        if key not in attrs:
+            continue
+        for value in np.atleast_1d(np.asarray(attrs[key])).ravel():
+            try:
+                sentinels.append(float(value))
+            except (TypeError, ValueError):
+                continue
+    return sentinels
+
+
+def mask_missing_values(data: np.ndarray, attrs: dict) -> np.ndarray:
+    """Replace declared missing-value sentinels with NaN (float arrays only).
+
+    The newer SCHISM writer declares ``missing_value = 9.96921e+36`` on 3D
+    fields (salinity/temperature) for dry/below-bottom nodes, and the files are
+    opened with ``mask_and_scale=False``, so without this the raw sentinel would
+    land in the zarr store and wreck downstream statistics and rendering.
+    """
+    sentinels = missing_value_sentinels(attrs)
+    if not sentinels or not np.issubdtype(data.dtype, np.floating):
+        return data
+    mask = np.zeros(data.shape, dtype=bool)
+    for sentinel in sentinels:
+        if np.isnan(sentinel):
+            continue
+        mask |= data == np.asarray(sentinel, dtype=data.dtype)
+    if mask.any():
+        data = np.where(mask, np.asarray(np.nan, dtype=data.dtype), data)
+    return data
+
+
+def _variable_attrs(da: xr.DataArray, mask_missing: bool = False) -> dict:
+    """Attributes to store in zarr for a source variable.
+
+    Float ``_FillValue`` attributes are dropped: the zarr arrays are created
+    with ``fill_value=None``, and xarray's zarr backend expects a base64-encoded
+    float there, so keeping a plain float makes the store unreadable. When the
+    data itself has been NaN-masked, the (now stale) ``missing_value`` sentinel
+    is dropped as well.
+    """
+    attrs = sanitize_attrs(da.attrs)
+    if isinstance(attrs.get("_FillValue"), float):
+        del attrs["_FillValue"]
+    if mask_missing and missing_value_sentinels(da.attrs):
+        for key in _MISSING_VALUE_ATTRS:
+            attrs.pop(key, None)
+    return attrs
+
 
 def get_compressor(clevel: int = 3) -> zarr.codecs.BloscCodec:
     return zarr.codecs.BloscCodec(cname="zstd", clevel=clevel, shuffle="bitshuffle", blocksize=0)
@@ -81,12 +269,15 @@ def initialize_store(
     group = zarr.create_group(store=store_path, overwrite=overwrite, zarr_format=3)
     ds = open_schism_output(base_path, "out2d_*.nc", exclude_last=exclude_last)
     for var in STATIC_VARIABLES:
+        if var not in ds.variables:
+            logger.warning("Static variable %r missing from the SCHISM output, skipping", var)
+            continue
         da = ds[var]
         group.create_array(
             name=var,
             data=da.values,
             dimension_names=da.dims,
-            attributes=sanitize_attrs(da.attrs),
+            attributes=_variable_attrs(da),
             chunks=da.shape,
             overwrite=True,
             fill_value=None,
@@ -98,7 +289,7 @@ def initialize_store(
         name=var,
         data=da.values.astype(np.bool_),
         dimension_names=da.dims,
-        attributes=sanitize_attrs(da.attrs),
+        attributes=_variable_attrs(da),
         chunks=da.shape,
         overwrite=True,
         fill_value=None,
@@ -115,6 +306,7 @@ def create_2D_array(
     node_chunk: int = 500,
     node_shard: int = 50000,
     exclude_last: int = 0,
+    mask_missing: bool = True,
 ):
     group = zarr.open_group(store=store_path)
     ds = open_schism_output(base_path, pattern, exclude_last=exclude_last)
@@ -127,7 +319,7 @@ def create_2D_array(
         shape=da.shape,
         dtype=da.dtype,
         dimension_names=da.dims,
-        attributes=sanitize_attrs(da.attrs),
+        attributes=_variable_attrs(da, mask_missing),
         chunks=(len(da.time), node_chunk),
         shards=(len(da.time), node_shard),
         overwrite=True,
@@ -157,6 +349,7 @@ def populate_array(
     node_shard: int = 50000,
     workers: int = 12,
     exclude_last: int = 0,
+    mask_missing: bool = True,
 ):
     ds = open_schism_output(base_path, pattern, exclude_last=exclude_last)
     da = ds[nc_variable]
@@ -165,6 +358,8 @@ def populate_array(
         da = da.isel(nSCHISM_vgrid_layers=-1)
     # Load entire array into memory once to avoid pickle/serialization issues
     data = da.values
+    if mask_missing:
+        data = mask_missing_values(data, da.attrs)
     n_nodes = data.shape[1]
     # Partition writes by shard, not chunk: a sub-shard write is a read-modify-write
     # of the whole shard, so concurrent writers sharing a shard clobber each other.
@@ -239,12 +434,13 @@ def to_zarr(
     node_shard: int = 50000,
     overwrite: bool = False,
     exclude_last: int = 0,
+    mask_missing: bool = True,
 ):
+    # Resolve first: a typo, or a variable the run never wrote, should fail (or
+    # warn) before we touch the store.
+    specs = resolve_specs(base_path, variables, exclude_last=exclude_last)
     initialize_store(base_path, store_path, overwrite=overwrite, exclude_last=exclude_last)
-    if variables == ["all"]:
-        variables = list(VARIABLE_SPECS.keys())
-    for var in variables:
-        spec = VARIABLE_SPECS[var]
+    for _, spec in specs:
         create_2D_array(
             base_path,
             store_path,
@@ -252,19 +448,21 @@ def to_zarr(
             node_chunk=node_chunk,
             node_shard=node_shard,
             exclude_last=exclude_last,
+            mask_missing=mask_missing,
             **spec,
         )
     zarr.consolidate_metadata(store_path)
-    for var in variables:
-        spec = VARIABLE_SPECS[var]
+    for _, spec in specs:
         populate_array(
             base_path,
             store_path,
             node_shard=node_shard,
             workers=workers,
             exclude_last=exclude_last,
+            mask_missing=mask_missing,
             **spec,
         )
     # Auto-derive polar velocity when both components were written.
-    if VELOCITY_X in variables and VELOCITY_Y in variables:
+    written = {key for key, _ in specs}
+    if VELOCITY_X in written and VELOCITY_Y in written:
         derive_velocity_polar(store_path, clevel=clevel, workers=workers)

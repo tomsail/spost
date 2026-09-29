@@ -98,6 +98,34 @@ def _hillshade_unstruct(x,y,z,tri, azimuth=315.0, altitude=45.0, z_factor=1.0):
     return _hillshade(dzdx, dzdy, azimuth, altitude, z_factor)
 
 
+def resolve_zarr_variable(ds: xr.Dataset, variable: str) -> str:
+    """Map a user-supplied name to a variable actually present in ``ds``.
+
+    Accepts the stored name (``sss``) as well as the canonical extraction key
+    (``salinity``) and the raw SCHISM netCDF name (``depthAverageVelX``), so the
+    same spelling works for ``extract to-zarr`` and ``plot``. Raises a
+    ``KeyError`` listing what the store holds instead of a bare miss.
+    """
+    if variable in ds.variables:
+        return variable
+
+    from spost._to_zarr import NC_VARIABLE_ALIASES
+    from spost._to_zarr import VARIABLE_SPECS
+
+    candidates: list[str] = []
+    for key, spec in VARIABLE_SPECS.items():
+        names = {key, spec["nc_variable"], spec["zarr_variable"], *NC_VARIABLE_ALIASES.get(key, ())}
+        if variable in names:
+            candidates.append(spec["zarr_variable"])
+    for candidate in candidates:
+        if candidate in ds.variables:
+            return candidate
+
+    available = sorted(str(v) for v in ds.data_vars)
+    hint = f" (did you mean one of {candidates}?)" if candidates else ""
+    raise KeyError(f"Variable {variable!r} not found in the store{hint}. Available: {available}")
+
+
 def render_pngs(
     ds: xr.Dataset,
     variable: str,
@@ -148,6 +176,8 @@ def render_pngs(
     """
     output_path.mkdir(parents=True, exist_ok=True)
     font = _load_font(font_size)
+
+    variable = resolve_zarr_variable(ds, variable)
 
     coords_df = ds[["SCHISM_hgrid_node_x", "SCHISM_hgrid_node_y"]].to_dataframe().reset_index(drop=True)
     simplices_df = build_simplices(ds)

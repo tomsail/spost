@@ -100,6 +100,15 @@ Supported variables:
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+`--variables` accepts both spellings: `--variables elevation salinity` and
+`--variables elevation,salinity`. Salinity and temperature are stored as `sss`
+and `sst` (surface layer only). Variables that a run did not write (e.g. the
+depth-averaged velocities when they were not enabled in `param.nml`) are skipped
+with a warning under the default `all`, but raise an error when requested
+explicitly. Values equal to the source `missing_value`/`_FillValue` sentinel
+(9.96921e+36 on salinity/temperature) are converted to NaN; pass
+`--no-mask-missing` to keep them raw.
+
 When both `depth_average_velocity_x` and `depth_average_velocity_y` are written,
 `velocity_magnitude` (m s-1) and `velocity_angle` (degrees, `atan2(vy, vx)` math
 convention) are derived and added to the store automatically.

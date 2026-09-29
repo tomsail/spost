@@ -76,6 +76,30 @@ def test_extract_to_zarr_parses(tmp_path: pathlib.Path):
     assert kw["exclude_last"] == 1
 
 
+def test_extract_to_zarr_parses_comma_separated_variables(tmp_path: pathlib.Path):
+    """A single quoted token is split downstream, not treated as one name."""
+    from spost._to_zarr import normalize_variables
+
+    in_dir = tmp_path / "schism_run"
+    in_dir.mkdir()
+
+    _, bound, _ = app.parse_args(
+        [
+            "extract",
+            "to-zarr",
+            "--input-path",
+            str(in_dir),
+            "--variables",
+            "elevation,salinity,temperature",
+        ]
+    )
+    assert normalize_variables(bound.arguments["variables"]) == [
+        "elevation",
+        "salinity",
+        "temperature",
+    ]
+
+
 def test_extract_clip_parses_explicit_bbox(tmp_path: pathlib.Path):
     src = tmp_path / "in.zarr"
     src.mkdir()
