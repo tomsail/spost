@@ -139,6 +139,8 @@ def render_pngs(
     overwrite: bool = True,
     font_size: int = 20,
     workers: int = 12,
+    x_range: tuple[float, float] | None = None,
+    y_range: tuple[float, float] | None = None,
 ) -> list[pathlib.Path]:
     """
     Render each timestep of a variable to a PNG using datashader trimesh.
@@ -169,6 +171,8 @@ def render_pngs(
         (no subprocesses), which is easier to debug on resource-constrained
         machines such as HPC login nodes where loky workers can be killed by
         cgroup memory limits and produce a silent failure.
+    x_range, y_range
+        Fixed canvas extent. ``None`` fits the mesh extent.
 
     Returns
     -------
@@ -191,7 +195,7 @@ def render_pngs(
     else:
         depth = None
 
-    canvas = datashader.Canvas(plot_width=width, plot_height=height)
+    canvas = datashader.Canvas(plot_width=width, plot_height=height, x_range=x_range, y_range=y_range)
     da = ds[variable]
     has_time = "time" in da.dims
     timesteps = da.time.values if has_time else [None]
@@ -328,10 +332,14 @@ def _to_pngs(
     workers: int = 4,
 ) -> list[pathlib.Path]:
     ds = open_zarr_store(input_path)
+    y_range = None
     if region is not None:
         from spost._clip import clip_ds
 
         ds = clip_ds(ds, region)
+    else:
+        # global view: pin poles so the frame spans exactly -90..90
+        y_range = (-90.0, 90.0)
     cmap_list = None
     if cmap is not None:
         name = cmap.removesuffix("_r")
@@ -352,6 +360,7 @@ def _to_pngs(
         show_mesh=show_mesh,
         depth_shading=depth_shading,
         workers=workers,
+        y_range=y_range,
     )
 
 
