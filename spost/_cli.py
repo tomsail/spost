@@ -428,3 +428,90 @@ def sal(
         overwrite=overwrite,
         start_date=start_date,
     )
+
+
+def storm_max(
+    *storms: str,
+    input_path: ExistingDirectory,
+    storms_file: ExistingPath | None = None,
+    tracks: pathlib.Path = pathlib.Path("storm_tracks.zarr.zip"),
+    output_dir: pathlib.Path = pathlib.Path("./max_elevation"),
+    model_version: str | None = None,
+    pad_hours: float = 24.0,
+    buffer_deg: float | None = None,
+    workers: int = 8,
+    block: int = 12,
+    mask_dry: bool = True,
+    overwrite: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+    exclude_last: int = 0,
+    dry_run: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+):
+    """Per-storm maximum water elevation, cropped to the storm track region.
+
+    Storms are looked up by name in the merged storm-track catalogue
+    (CDS European windstorms + IBTrACS), restricted to tracks overlapping the
+    run period. The time window is the track span +/- ``--pad-hours`` and the
+    region is the track bounding box + ``--buffer-deg``. Writes one
+    ``{storm}_{model_version}.nc`` per storm (cropped mesh, ``max_elevation``,
+    ``time_of_max_elevation``) and a ``summary.csv`` in ``--output-dir``.
+
+    Example: ``spost extract storm-max Ciara Dennis LAURA --input-path r1205/runs``
+
+    Parameters
+    ----------
+    storms
+        Storm names (e.g. ``Ciara LAURA``). A name shared by several tracks in
+        the run period (e.g. ``UNNAMED``) is skipped with a warning listing the
+        candidates; pass the track ``sid`` instead (e.g. ``2020296N19087``).
+    input_path
+        SCHISM run directory; ``out2d_*.nc`` files are searched recursively.
+    storms_file
+        Text file with one storm name (or sid) per line, added to ``storms``.
+        ``#`` comments are ignored and dashboard labels
+        (``NAME - cds - YYYY-MM-DD``) are reduced to ``NAME``.
+    tracks
+        ``storm_tracks.zarr.zip`` (Zenodo record 24130859); downloaded if missing.
+    output_dir
+        Directory for the per-storm NetCDF files and ``summary.csv``.
+    model_version
+        Model version used in the file names and attributes. Defaults to the
+        last ``rNNNN`` component of ``--input-path`` (e.g. ``r1205``).
+    pad_hours
+        Padding added before the track start and after the track end.
+    buffer_deg
+        Buffer around the track bounding box [deg]. Defaults to 10 for CDS and
+        5 for IBTrACS tracks.
+    workers
+        Parallel processes, one task per (storm, out2d file).
+    block
+        Time steps read per slab. Peak memory per worker is about
+        4 x block x n_nodes x 4 B (~2 GB at 12 x 11M nodes).
+    mask_dry
+        Ignore dry nodes (``dryFlagNode``, else elevation + depth <= h0), so
+        never-wet nodes are NaN.
+    overwrite
+        Recompute storms whose output file already exists.
+    exclude_last
+        Drop the last N out2d files (e.g. a segment still being written).
+    dry_run
+        Only log the resolved storms, windows, regions and files.
+    """
+    from spost._storm_max import read_storms_file
+    from spost._storm_max import storm_max_elevation
+
+    names = [*storms, *(read_storms_file(storms_file) if storms_file else [])]
+    storm_max_elevation(
+        base_path=input_path,
+        storms=names,
+        tracks=tracks,
+        output_dir=output_dir,
+        model_version=model_version,
+        pad_hours=pad_hours,
+        buffer_deg=buffer_deg,
+        workers=workers,
+        block=block,
+        mask_dry=mask_dry,
+        overwrite=overwrite,
+        exclude_last=exclude_last,
+        dry_run=dry_run,
+    )

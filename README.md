@@ -73,6 +73,23 @@ segments) and writes per-station parquet files, organized by variable.
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+#### Storm-Max
+
+Per-storm maximum water elevation from the `out2d_*.nc` files, cropped to the storm track region.
+Storms are given by name (or track `sid` when a name is ambiguous, e.g. `UNNAMED`) and looked up in
+`storm_tracks.zarr.zip` (Zenodo record 24130859, downloaded if missing), restricted to tracks overlapping
+the run period. Window: track span ± `--pad-hours` (24 h). Region: track bbox + `--buffer-deg`
+(10° CDS, 5° IBTrACS). Output: `{storm}_{model_version}.nc` + `summary.csv` in `--output-dir`.
+
+```bash
+spost extract storm-max Ciara Dennis LAURA --input-path r1200/r1205/runs
+spost extract storm-max --input-path r1200/r1205/runs --storms-file storms.txt --dry-run
+```
+
+`--storms-file` takes one name per line; `#` comments are ignored and dashboard labels
+(`NAME - cds - YYYY-MM-DD`) are reduced to `NAME`. `--model-version` defaults to the last `rNNNN`
+component of `--input-path`.
+
 #### To-Zarr
 
 ```bash

@@ -11,7 +11,7 @@ dependencies = [
     "natsort",
     "numpy",
     "multifutures[full]",
-    "zarr",
+    "zarr>=3.1",
     "cyclopts",
     "dask",
     "shapely",

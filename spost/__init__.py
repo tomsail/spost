@@ -7,6 +7,7 @@ from cyclopts.types import ResolvedExistingFile
 from ._cli import clip
 from ._cli import sal
 from ._cli import stations
+from ._cli import storm_max
 from ._cli import tide
 from ._cli import to_mp4
 from ._cli import to_pngs
@@ -58,6 +59,7 @@ _ = extract_app.command(stations, group=extract1D_group)
 _ = extract_app.command(clip, group=extract2D_group)
 _ = extract_app.command(tide, group=extract2D_group)
 _ = extract_app.command(sal, group=extract2D_group)
+_ = extract_app.command(storm_max, group=extract2D_group)
 _ = plot_app.command(to_pngs, group=render_group)
 _ = plot_app.command(to_mp4, group=render_group)
 _ = skill_app.command(fetch_obs_cmd, name="fetch-obs", group=station_group)
