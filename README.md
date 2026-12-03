@@ -84,11 +84,23 @@ the run period. Window: track span ± `--pad-hours` (24 h). Region: track bbox +
 ```bash
 spost extract storm-max Ciara Dennis LAURA --input-path r1200/r1205/runs
 spost extract storm-max --input-path r1200/r1205/runs --storms-file storms.txt --dry-run
+spost extract storm-max --input-path r1200/r1205/runs --obs-path data/obs --threshold 1.0
 ```
 
 `--storms-file` takes one name per line; `#` comments are ignored and dashboard labels
 (`NAME - cds - YYYY-MM-DD`) are reduced to `NAME`. `--model-version` defaults to the last `rNNNN`
 component of `--input-path`.
+
+With `--obs-path`, `spost` discovers IOC stations, cleans and demeans them with `ioc_cleanup`,
+decomposes them with `detide`, and applies `--threshold` directly to the maximum observed **surge**
+near each storm. No model data or `skill_ioc` artifact is used. The cleaning/detiding window defaults
+to the SCHISM output period and can be overridden with `--obs-start`/`--obs-end`; `--metadata`
+points to the IOC station CSV. This mode writes `storms.txt` with SID, dates, bounds, peak surge,
+and station details before extraction. Install the extra dependencies with `pip install 'spost[storms]'`.
+
+At the Python API boundary, `select_observed_storms(...)` returns a resolved dataframe for
+`storm_max_elevation(..., catalogue=selected)`. Selection metadata is propagated to the NetCDF
+attributes and `summary.csv`. Downstream analysis and reporting remain in `skill_ioc`.
 
 #### To-Zarr
 

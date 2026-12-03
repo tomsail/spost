@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 TRACKS_URL = "https://zenodo.org/api/records/24130859/files/storm_tracks.zarr.zip/content"
 TRACKS_GROUP = "storm_tracks.zarr"
-# same proximity radii as skill_ioc (CDS/IBTRACS_STATION_DISTANCE_DEG) used to pick "nearby stations"
+# station-proximity radii for CDS and IBTrACS tracks
 BUFFER_DEG = {"CDS": 10.0, "NOAA": 5.0}
 NODE = "nSCHISM_hgrid_node"
 FACE = "nSCHISM_hgrid_face"
@@ -109,6 +109,21 @@ def resolve_storms(tokens: Sequence[str], spans: pd.DataFrame) -> pd.DataFrame:
         stem = row.sid if by_sid else re.sub(r"[^A-Za-z0-9_.-]+", "_", row["name"])
         rows.setdefault(row.sid, {"token": token, "stem": stem, **row.to_dict()})
     return pd.DataFrame(list(rows.values()))
+
+
+def prepare_catalogue(catalogue: pd.DataFrame) -> pd.DataFrame:
+    required = {"sid", "name", "provider", "start", "end", "lon_min", "lon_max", "lat_min", "lat_max"}
+    missing = sorted(required.difference(catalogue.columns))
+    if missing:
+        raise ValueError(f"Resolved storm catalogue is missing columns: {', '.join(missing)}")
+    resolved = catalogue.drop_duplicates("sid").copy()
+    resolved["start"] = pd.to_datetime(resolved["start"])
+    resolved["end"] = pd.to_datetime(resolved["end"])
+    resolved["token"] = resolved["sid"].astype(str)
+    resolved["stem"] = resolved["name"].map(lambda name: re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name)))
+    duplicated = resolved.stem.duplicated(keep=False)
+    resolved.loc[duplicated, "stem"] += "_" + resolved.loc[duplicated, "sid"].astype(str)
+    return resolved
 
 
 def storm_region(storm: pd.Series, buffer_deg: float | None) -> tuple[float, float, float, float]:
@@ -259,9 +274,9 @@ def write_summary(output_dir: pathlib.Path) -> pathlib.Path:
 
 def storm_max_elevation(
     base_path: pathlib.Path,
-    storms: Sequence[str],
-    tracks: pathlib.Path,
-    output_dir: pathlib.Path,
+    storms: Sequence[str] | None = None,
+    tracks: pathlib.Path | None = None,
+    output_dir: pathlib.Path = pathlib.Path("./max_elevation"),
     model_version: str | None = None,
     pad_hours: float = 24.0,
     buffer_deg: float | None = None,
@@ -271,20 +286,29 @@ def storm_max_elevation(
     overwrite: bool = False,
     exclude_last: int = 0,
     dry_run: bool = False,
+    catalogue: pd.DataFrame | None = None,
 ) -> list[pathlib.Path]:
-    if not storms:
-        raise ValueError("No storms given")
+    storms = list(storms or [])
+    if not storms and catalogue is None:
+        raise ValueError("No storms or resolved storm catalogue given")
     version = model_version or infer_model_version(base_path)
     pad = pd.Timedelta(hours=pad_hours)
     index = index_outputs(base_path, exclude_last=exclude_last)
-    spans = load_track_spans(tracks)
+    if catalogue is None:
+        spans = load_track_spans(tracks or pathlib.Path("storm_tracks.zarr.zip"))
+    else:
+        spans = prepare_catalogue(catalogue)
     in_period = spans[spans["end"].ge(index.start.min() - pad) & spans["start"].le(index.end.max() + pad)]
-    catalogue = resolve_storms(storms, in_period)
+    requested = len(spans) if catalogue is not None else len(dict.fromkeys(storms))
+    catalogue = prepare_catalogue(in_period) if catalogue is not None else resolve_storms(storms, in_period)
     if catalogue.empty:
-        raise ValueError("None of the requested storms could be resolved")
+        raise ValueError("None of the requested storms could be resolved within the model period")
+    catalogue = catalogue[catalogue.lon_max - catalogue.lon_min <= 180.0].copy()
+    if catalogue.empty:
+        raise ValueError("All resolved storm tracks cross the antimeridian, which is not supported")
     logger.info(
         "%s: %d/%d storms resolved, %d out2d files (%s -> %s)",
-        version, len(catalogue), len(dict.fromkeys(storms)), len(index), index.start.min(), index.end.max(),
+        version, len(catalogue), requested, len(index), index.start.min(), index.end.max(),
     )
     mesh, variable, h0 = load_mesh(index.path.iloc[0])
     if not dry_run:
@@ -321,6 +345,14 @@ def storm_max_elevation(
                 "storm_name": storm["name"],
                 "storm_sid": storm.sid,
                 "storm_provider": storm.provider,
+                **(
+                    {"observed_surge_peak": float(storm.max_obs_surge)}
+                    if "max_obs_surge" in storm and pd.notna(storm.max_obs_surge) else {}
+                ),
+                **(
+                    {"nearby_stations": int(storm.nearby_stations)}
+                    if "nearby_stations" in storm and pd.notna(storm.nearby_stations) else {}
+                ),
                 "track_start": str(storm.start),
                 "track_end": str(storm.end),
                 "window_start": str(start),

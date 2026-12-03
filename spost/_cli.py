@@ -1,3 +1,4 @@
+import datetime
 import pathlib
 from typing import Annotated
 
@@ -434,6 +435,11 @@ def storm_max(
     *storms: str,
     input_path: ExistingDirectory,
     storms_file: ExistingPath | None = None,
+    obs_path: ExistingDirectory | None = None,
+    threshold: float = 1.0,
+    obs_start: datetime.datetime | None = None,
+    obs_end: datetime.datetime | None = None,
+    metadata: pathlib.Path = pathlib.Path("meta.csv"),
     tracks: pathlib.Path = pathlib.Path("storm_tracks.zarr.zip"),
     output_dir: pathlib.Path = pathlib.Path("./max_elevation"),
     model_version: str | None = None,
@@ -455,7 +461,8 @@ def storm_max(
     ``{storm}_{model_version}.nc`` per storm (cropped mesh, ``max_elevation``,
     ``time_of_max_elevation``) and a ``summary.csv`` in ``--output-dir``.
 
-    Example: ``spost extract storm-max Ciara Dennis LAURA --input-path r1205/runs``
+    Examples: ``spost extract storm-max Ciara Dennis LAURA --input-path r1205/runs``
+    or ``spost extract storm-max --input-path r1205/runs --obs-path data/obs --threshold 1``.
 
     Parameters
     ----------
@@ -469,6 +476,15 @@ def storm_max(
         Text file with one storm name (or sid) per line, added to ``storms``.
         ``#`` comments are ignored and dashboard labels
         (``NAME - cds - YYYY-MM-DD``) are reduced to ``NAME``.
+    obs_path
+        IOC observation directory. When supplied, clean and detide the observations,
+        then select storms using their maximum observed surge instead of ``storms``.
+    threshold
+        Minimum observed surge peak in metres for ``--obs-path`` selection.
+    obs_start, obs_end
+        Observation cleaning/detiding window. Defaults to the SCHISM output period.
+    metadata
+        IOC station metadata CSV, downloaded from Zenodo if missing.
     tracks
         ``storm_tracks.zarr.zip`` (Zenodo record 24130859); downloaded if missing.
     output_dir
@@ -500,9 +516,37 @@ def storm_max(
     from spost._storm_max import storm_max_elevation
 
     names = [*storms, *(read_storms_file(storms_file) if storms_file else [])]
+    if obs_path is not None and names:
+        raise ValueError("Storm names/files and --obs-path are mutually exclusive")
+    catalogue = None
+    if obs_path is not None:
+        from spost._storm_max import index_outputs
+        from spost._storm_obs import log_observed_storms
+        from spost._storm_obs import select_observed_storms
+        from spost._storm_obs import write_observed_storms_file
+
+        index = index_outputs(input_path, exclude_last=exclude_last)
+        start = obs_start or index.start.min()
+        end = obs_end or index.end.max()
+        catalogue = select_observed_storms(
+            obs_dir=obs_path,
+            tracks=tracks,
+            start=start,
+            end=end,
+            min_surge=threshold,
+            metadata=metadata,
+        )
+        log_observed_storms(catalogue, threshold)
+        if catalogue.empty:
+            raise ValueError(f"No storm reaches the observed surge threshold of {threshold:.2f} m")
+        selection_file = write_observed_storms_file(
+            catalogue, output_dir / "storms.txt", obs_path, threshold,
+        )
+        print(f"storm selection: {selection_file}", flush=True)
     storm_max_elevation(
         base_path=input_path,
         storms=names,
+        catalogue=catalogue,
         tracks=tracks,
         output_dir=output_dir,
         model_version=model_version,

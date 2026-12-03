@@ -25,6 +25,11 @@ spost = "spost.__main__:main"
 
 [project.optional-dependencies]
 image = ["pillow", "colorcet", "datashader"]
+storms = [
+    "pandas",
+    "detide @ git+https://github.com/oceanmodeling/detide.git",
+    "ioc-cleanup @ git+https://github.com/oceanmodeling/ioc_cleanup.git",
+]
 complete = [
     "pillow",
     "colorcet",
@@ -39,8 +44,8 @@ complete = [
     "pyarrow",
     "pandas",
     "netcdf4",
-    "pytides2 @ git+https://github.com/tomsail/pytides.git",
-    "ioc-cleanup @ git+https://github.com/tomsail/ioc_cleanup.git",
+    "pytides2 @ git+https://github.com/oceanmodeling/pytides.git",
+    "ioc-cleanup @ git+https://github.com/oceanmodeling/ioc_cleanup.git",
     "pytmd"
 ]
 schism = ["netcdf4", "dask"]
@@ -53,8 +58,8 @@ validate = [
     "pyarrow",
     "pandas",
     "netcdf4",
-    "pytides2 @ git+https://github.com/tomsail/pytides.git",
-    "ioc-cleanup @ git+https://github.com/tomsail/ioc_cleanup.git",
+    "pytides2 @ git+https://github.com/oceanmodeling/pytides.git",
+    "ioc-cleanup @ git+https://github.com/oceanmodeling/ioc_cleanup.git",
 ]
 tide = ["pytmd", "pyshtools", "scipy"]
 

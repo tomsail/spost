@@ -165,6 +165,38 @@ def test_storm_max_elevation(run, tmp_path: pathlib.Path):
         assert ds.attrs["peak_elevation"] == pytest.approx(9.0)
 
 
+def test_storm_max_from_resolved_catalogue(run, tmp_path: pathlib.Path):
+    base, tracks = run
+    catalogue = pd.DataFrame({
+        "storm_idx": [0],
+        "sid": ["CIARA_SID"],
+        "name": ["Ciara"],
+        "provider": ["CDS"],
+        "start": [pd.Timestamp("2020-01-01T06")],
+        "end": [pd.Timestamp("2020-01-01T12")],
+        "lon_min": [0.5],
+        "lon_max": [1.5],
+        "lat_min": [0.5],
+        "lat_max": [1.5],
+        "max_obs_surge": [1.25],
+        "nearby_stations": [3],
+    })
+    written = storm_max_elevation(
+        base_path=base,
+        catalogue=catalogue,
+        tracks=tmp_path / "archive-must-not-be-read.zip",
+        output_dir=tmp_path / "max_elevation",
+        model_version="r1205-elev",
+        buffer_deg=1.0,
+        workers=1,
+    )
+    assert [p.name for p in written] == ["Ciara_r1205-elev.nc"]
+    with xr.open_dataset(written[0]) as ds:
+        assert ds.attrs["storm_sid"] == "CIARA_SID"
+        assert ds.attrs["observed_surge_peak"] == 1.25
+        assert ds.attrs["nearby_stations"] == 3
+
+
 def test_storm_max_skips_existing(run, tmp_path: pathlib.Path):
     base, tracks = run
     out_dir = tmp_path / "out"
