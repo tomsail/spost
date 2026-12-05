@@ -10,11 +10,10 @@ import multifutures as mf
 import natsort
 import numpy as np
 import pandas as pd
-import shapely
 import xarray as xr
 from zarr.storage import ZipStore
 
-from spost._clip import crop
+from spost._clip import clip_ds
 from spost._to_zarr import find_nc_variable
 from spost._to_zarr import missing_value_sentinels
 
@@ -25,7 +24,6 @@ TRACKS_GROUP = "storm_tracks.zarr"
 # station-proximity radii for CDS and IBTrACS tracks
 BUFFER_DEG = {"CDS": 10.0, "NOAA": 5.0}
 NODE = "nSCHISM_hgrid_node"
-FACE = "nSCHISM_hgrid_face"
 MESH_VARS = ["SCHISM_hgrid_node_x", "SCHISM_hgrid_node_y", "SCHISM_hgrid_face_nodes", "depth"]
 DRY_FLAG = "dryFlagNode"
 
@@ -157,24 +155,9 @@ def load_mesh(path: pathlib.Path) -> tuple[xr.Dataset, str, float]:
             raise KeyError(f"No elevation variable in {path}")
         h0 = float(ds["minimum_depth"].values.ravel()[0]) if "minimum_depth" in ds else 0.0
         mesh = ds.reset_coords()[MESH_VARS].load()
+    # Carry the global selection through the shared crop; only local connectivity is written.
+    mesh["_source_node"] = (NODE, np.arange(mesh.sizes[NODE]))
     return mesh, variable, h0
-
-
-def clip_mesh(mesh: xr.Dataset, region: tuple[float, float, float, float]) -> tuple[xr.Dataset, np.ndarray]:
-    # same triangle-only crop as clip_ds (1-based connectivity in the files)
-    tri = mesh["SCHISM_hgrid_face_nodes"].values[:, :3].astype(int) - 1
-    nodes, _, new_tri = crop(mesh["SCHISM_hgrid_node_x"].values, mesh["SCHISM_hgrid_node_y"].values, tri, shapely.box(*region))
-    if len(nodes) == 0 or len(new_tri) == 0:
-        raise ValueError(f"No mesh element inside {region}")
-    clipped = xr.Dataset(
-        {
-            "SCHISM_hgrid_node_x": (NODE, mesh["SCHISM_hgrid_node_x"].values[nodes], mesh["SCHISM_hgrid_node_x"].attrs),
-            "SCHISM_hgrid_node_y": (NODE, mesh["SCHISM_hgrid_node_y"].values[nodes], mesh["SCHISM_hgrid_node_y"].attrs),
-            "SCHISM_hgrid_face_nodes": ((FACE, "nSCHISM_hgrid_face_nodes"), new_tri + 1, {"start_index": 1}),
-            "depth": (NODE, mesh["depth"].values[nodes], mesh["depth"].attrs),
-        }
-    )
-    return clipped, nodes
 
 
 def file_max(
@@ -329,7 +312,9 @@ def storm_max_elevation(
         if files.start.min() > start or files.end.max() < end:
             logger.warning("%s: outputs only partly cover %s -> %s", storm.token, start, end)
         region = storm_region(storm, buffer_deg)
-        clipped, nodes = clip_mesh(mesh, region)
+        clipped = clip_ds(mesh, region)
+        nodes = clipped["_source_node"].values
+        clipped = clipped.drop_vars("_source_node")
         logger.info(
             "%s [%s %s]: %s -> %s, region %s, %d nodes, %d files -> %s",
             storm.token, storm.provider, storm.sid, start, end,

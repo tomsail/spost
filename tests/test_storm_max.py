@@ -152,7 +152,11 @@ def test_storm_max_elevation(run, tmp_path: pathlib.Path):
         # bbox (0.5, 0.5)-(1.5, 1.5) + 1 deg buffer -> nodes x, y in [0, 2]
         assert ds.sizes[NODE] == 9
         assert float(ds.SCHISM_hgrid_node_x.max()) == 2.0
-        assert int(ds.SCHISM_hgrid_face_nodes.min()) == 1
+        # Native unstructured crop: complete local triangles, reindexed 1..n_nodes.
+        assert ds.sizes["nSCHISM_hgrid_face"] == 8
+        assert ds.SCHISM_hgrid_face_nodes.attrs["start_index"] == 1
+        np.testing.assert_array_equal(ds.SCHISM_hgrid_face_nodes.values, _mesh(3)[2])
+        assert int(ds.SCHISM_hgrid_face_nodes.max()) == ds.sizes[NODE]
         x, y = ds.SCHISM_hgrid_node_x.values, ds.SCHISM_hgrid_node_y.values
         vmax = ds.max_elevation.values
         node = lambda i, j: int(np.flatnonzero((x == i) & (y == j))[0])  # noqa: E731

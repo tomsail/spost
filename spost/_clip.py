@@ -55,13 +55,14 @@ def clip_ds(ds: xr.Dataset, region: shapely.Polygon | tuple | None = None) -> xr
     logger.info(f"Faces: {len(tri)} → {len(new_tri)}")
     logger.info(f"Faces: {new_tri}")
     ds_clipped = xr.Dataset(
-        coords={"time": ds["time"]},
+        coords={"time": ds["time"]} if "time" in ds.coords else {},
         data_vars={
             "SCHISM_hgrid_node_x": ("nSCHISM_hgrid_node", x[nodes_mask]),
             "SCHISM_hgrid_node_y": ("nSCHISM_hgrid_node", y[nodes_mask]),
             "SCHISM_hgrid_face_nodes": (
                 ("nSCHISM_hgrid_face", "nSCHISM_hgrid_face_nodes"),
                 new_tri + 1,
+                {**ds["SCHISM_hgrid_face_nodes"].attrs, "start_index": 1},
             ),
         },
     )
