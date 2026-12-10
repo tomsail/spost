@@ -60,8 +60,9 @@ Usage: spost [OPTIONS] [ARGS...]
 
 Extract station time series to parquet files.
 
-Reads station.in and staout_* files from one or more SCHISM outputs/ directories (for hotstart
-segments) and writes per-station parquet files, organized by variable.
+Reads station.in and staout.nc files from one or more SCHISM outputs/ directories (for hotstart
+segments) and writes per-station parquet files, organized by variable. Legacy staout_* files remain
+supported. Variables are auto-detected from staout.nc; use --staout-indices to select a subset.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ OUTPUTS_DIRS                                                                                     │

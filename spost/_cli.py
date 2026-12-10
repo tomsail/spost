@@ -275,13 +275,13 @@ def stations(
 ):
     """Extract station time series to parquet files.
 
-    Reads station.in and staout_* files from one or more SCHISM outputs/
-    directories (for hotstart segments) and writes per-station parquet files,
-    organized by variable.
+    Reads station.in and staout.nc (or legacy staout_*) files from one or more
+    SCHISM outputs/ directories (for hotstart segments) and writes per-station
+    parquet files, organized by variable.
 
     Parameters
     ----------
-    output_dir
+    outputs_dirs
         One or more SCHISM outputs/ directories.
     output_path
         Base directory for parquet output

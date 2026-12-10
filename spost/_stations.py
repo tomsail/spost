@@ -31,6 +31,20 @@ STAOUT_VARIABLES: dict[int, str] = {
     9: "w",
 }
 
+STAOUT_NC_VARIABLES: dict[int, str] = {
+    1: "elevation",
+    2: "airPressure",
+    3: "windx",
+    4: "windy",
+    5: "temperature",
+    6: "salinity",
+    7: "horizontalVelX",
+    8: "horizontalVelY",
+    9: "verticalVel",
+}
+
+NC_FILL_FLOAT = np.float32(9.969209968386869e36)
+
 
 def parse_station_in(path: pathlib.Path) -> pd.DataFrame:
     """
@@ -93,6 +107,13 @@ def parse_start_date_from_param_nml(path: pathlib.Path) -> datetime.datetime:
 
 
 def parse_staout(outputs_dir: pathlib.Path, staout_index: int) -> pd.DataFrame:
+    """Parse NetCDF or legacy ASCII station output into a time-indexed DataFrame."""
+    if (outputs_dir / "staout.nc").is_file():
+        return parse_staout_nc(outputs_dir, staout_index)
+    return parse_staout_ascii(outputs_dir, staout_index)
+
+
+def parse_staout_ascii(outputs_dir: pathlib.Path, staout_index: int) -> pd.DataFrame:
     """Parse a single staout_{index} file into a time-indexed DataFrame."""
     import pandas as pd
 
@@ -112,6 +133,36 @@ def parse_staout(outputs_dir: pathlib.Path, staout_index: int) -> pd.DataFrame:
     df = df.set_index(index)
     df.columns -= 1
     return df
+
+
+def parse_staout_nc(outputs_dir: pathlib.Path, staout_index: int) -> pd.DataFrame:
+    import pandas as pd
+    import xarray as xr
+
+    variable = STAOUT_NC_VARIABLES[staout_index]
+    start_date = parse_start_date_from_param_nml(outputs_dir / "param.out.nml")
+    with xr.open_dataset(outputs_dir / "staout.nc") as ds:
+        values = ds[variable].transpose("time", "nStations").values
+        seconds = ds["time_in_sec"].values
+
+    # SCHISM currently writes the default fill value without a _FillValue attribute.
+    values[values == NC_FILL_FLOAT] = np.nan
+    df = pd.DataFrame(values, columns=pd.RangeIndex(values.shape[1]))
+    df.index = (start_date + pd.to_timedelta(seconds, unit="s")).rename("time")
+    return df
+
+
+def _detect_staout_indices(outputs_dir: pathlib.Path) -> list[int]:
+    if (outputs_dir / "staout.nc").is_file():
+        import xarray as xr
+
+        with xr.open_dataset(outputs_dir / "staout.nc") as ds:
+            return [idx for idx, variable in STAOUT_NC_VARIABLES.items() if variable in ds]
+    return [
+        idx
+        for idx in STAOUT_VARIABLES
+        if (p := outputs_dir / f"staout_{idx}").exists() and p.stat().st_size > 0
+    ]
 
 
 def merge_staouts(outputs_dirs: Sequence[pathlib.Path], staout_index: int = 1) -> pd.DataFrame:
@@ -149,7 +200,7 @@ def _extract_stations(
         Which staout indices to process. Defaults to all known (1-9).
     """
     if staout_indices is None:
-        staout_indices = [idx for idx in STAOUT_VARIABLES if (p := outputs_dirs[0] / f"staout_{idx}").exists() and p.stat().st_size > 0]
+        staout_indices = _detect_staout_indices(outputs_dirs[0])
 
     logger.info(f"Detected staout indices: {[f"{STAOUT_VARIABLES[idx]}idx" for idx in staout_indices]}")
 

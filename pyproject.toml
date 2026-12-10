@@ -8,6 +8,7 @@ authors = [
 requires-python = ">=3.13,<4.0"
 dependencies = [
     "xarray",
+    "netcdf4",
     "natsort",
     "numpy",
     "multifutures[full]",
