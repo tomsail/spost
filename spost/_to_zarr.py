@@ -369,8 +369,10 @@ def populate_array(
         n_nodes = ds[nc_variable].shape[1]
     # Partition writes by shard, not chunk: a sub-shard write is a read-modify-write
     # of the whole shard, so concurrent writers sharing a shard clobber each other.
+    # Processes, not threads: concurrent netCDF4/HDF5 reads from threads segfault
+    # unless HDF5 is built with --enable-threadsafe (it usually isn't on HPC).
     node_shard_ranges = [(i, min(i + node_shard, n_nodes)) for i in range(0, n_nodes, node_shard)]
-    _ = mf.multithread(
+    _ = mf.multiprocess(
         func=functools.partial(
             process_spatial_chunk,
             store_path=store_path,
