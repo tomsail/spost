@@ -323,7 +323,9 @@ def create_2D_array(
         chunks=(len(da.time), node_chunk),
         shards=(len(da.time), node_shard),
         overwrite=True,
-        fill_value=None,
+        # NaN fill: unwritten shards (crashed/interrupted extraction) must read
+        # back as NaN, not silently as 0 like the default fill would give.
+        fill_value=np.nan if np.issubdtype(da.dtype, np.floating) else None,
         compressors=(get_compressor(clevel),),
     )
 
@@ -425,7 +427,7 @@ def derive_velocity_polar(
             chunks=src.chunks,
             shards=src.shards,
             overwrite=True,
-            fill_value=None,
+            fill_value=np.nan,
             compressors=(get_compressor(clevel),),
         )
     zarr.consolidate_metadata(store_path)
