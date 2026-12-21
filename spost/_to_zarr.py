@@ -331,13 +331,25 @@ def create_2D_array(
 def process_spatial_chunk(
     store_path: pathlib.Path,
     zarr_variable: str,
-    data: np.ndarray,
+    base_path: pathlib.Path,
+    pattern: str,
+    nc_variable: str,
+    exclude_last: int,
+    mask_missing: bool,
     node_start: int,
     node_end: int,
 ):
+    # Read only this shard's node slab: loading the whole (time, node) array at
+    # once needs tens of GB on the global mesh and OOMs on login nodes.
+    with open_schism_output(base_path, pattern, exclude_last=exclude_last) as ds:
+        da = ds[nc_variable]
+        if "nSCHISM_vgrid_layers" in da.dims:
+            da = da.isel(nSCHISM_vgrid_layers=-1)
+        data = da[:, node_start:node_end].values
+        if mask_missing:
+            data = mask_missing_values(data, da.attrs)
     group = zarr.open_group(store_path)
-    array = group[zarr_variable]
-    array[:, node_start:node_end] = data[:, node_start:node_end]
+    group[zarr_variable][:, node_start:node_end] = data
 
 
 def populate_array(
@@ -351,21 +363,24 @@ def populate_array(
     exclude_last: int = 0,
     mask_missing: bool = True,
 ):
-    ds = open_schism_output(base_path, pattern, exclude_last=exclude_last)
-    da = ds[nc_variable]
-    # If 3D variable, select top layer
-    if "nSCHISM_vgrid_layers" in da.dims:
-        da = da.isel(nSCHISM_vgrid_layers=-1)
-    # Load entire array into memory once to avoid pickle/serialization issues
-    data = da.values
-    if mask_missing:
-        data = mask_missing_values(data, da.attrs)
-    n_nodes = data.shape[1]
+    # Resolve the node count lazily; shards read their own slab (see
+    # process_spatial_chunk), so peak memory is ~workers x shard size.
+    with open_schism_output(base_path, pattern, exclude_last=exclude_last) as ds:
+        n_nodes = ds[nc_variable].shape[1]
     # Partition writes by shard, not chunk: a sub-shard write is a read-modify-write
     # of the whole shard, so concurrent writers sharing a shard clobber each other.
     node_shard_ranges = [(i, min(i + node_shard, n_nodes)) for i in range(0, n_nodes, node_shard)]
     _ = mf.multithread(
-        func=functools.partial(process_spatial_chunk, store_path=store_path, zarr_variable=zarr_variable, data=data),
+        func=functools.partial(
+            process_spatial_chunk,
+            store_path=store_path,
+            zarr_variable=zarr_variable,
+            base_path=base_path,
+            pattern=pattern,
+            nc_variable=nc_variable,
+            exclude_last=exclude_last,
+            mask_missing=mask_missing,
+        ),
         func_kwargs=[
             dict(node_start=ss, node_end=ee)
             for ss, ee in node_shard_ranges
