@@ -93,6 +93,77 @@ def to_zarr(
     )
 
 
+def ugrid(
+    *,
+    input_path: ExistingPath,
+    output_path: pathlib.Path = pathlib.Path("schism_ugrid.nc"),
+    pattern: str = "temperature_*.nc",
+    overwrite: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+) -> None:
+    from spost._regrid import export_schism_ugrid
+
+    export_schism_ugrid(input_path, output_path, pattern=pattern, overwrite=overwrite)
+    print(output_path)
+
+
+def cmems_grid(
+    *,
+    input_path: ExistingPath,
+    output_path: pathlib.Path = pathlib.Path("glorys_grid.nc"),
+    var_name: str = "thetao",
+    overwrite: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+) -> None:
+    from spost._regrid import export_cmems_cfgrid
+
+    export_cmems_cfgrid(input_path, output_path, var_name=var_name, overwrite=overwrite)
+    print(output_path)
+
+
+def sst_regrid(
+    *,
+    input_path: ExistingPath,
+    weights_path: ExistingPath,
+    cmems_path: ExistingPath,
+    output_path: pathlib.Path = pathlib.Path("sst_comparison.zarr"),
+    model_version: str | None = None,
+    pattern: str = "temperature_*.nc",
+    cmems_pattern: str = "*.nc",
+    cmems_variable: str = "thetao",
+    frequency: str = "monthly",
+    sectors_path: ExistingPath | None = None,
+    block: int = 12,
+    face_block: int = 250_000,
+    clevel: int = 3,
+    exclude_last: int = 0,
+    mask_missing: bool = True,
+    allow_missing_fraction: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+    overwrite: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+) -> None:
+    from spost._regrid import regrid_sst
+    from spost._storm_max import infer_model_version
+
+    regrid_sst(
+        input_path=input_path,
+        weights_path=weights_path,
+        cmems_path=cmems_path,
+        store_path=output_path,
+        model=model_version or infer_model_version(input_path),
+        pattern=pattern,
+        cmems_pattern=cmems_pattern,
+        cmems_variable=cmems_variable,
+        frequency=frequency,
+        sectors_path=sectors_path,
+        block=block,
+        face_block=face_block,
+        clevel=clevel,
+        exclude_last=exclude_last,
+        mask_missing=mask_missing,
+        allow_missing_fraction=allow_missing_fraction,
+        overwrite=overwrite,
+    )
+    print(output_path)
+
+
 def clip(
     *,
     input_path: pathlib.Path | None = None,

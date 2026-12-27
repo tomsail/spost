@@ -63,13 +63,17 @@ validate = [
     "ioc-cleanup @ git+https://github.com/oceanmodeling/ioc_cleanup.git",
 ]
 tide = ["pytmd", "pyshtools", "scipy"]
+regrid = ["scipy"]
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
-include = [{ path = "spost/regions/*.wkt", format = ["sdist", "wheel"] }]
+include = [
+    { path = "spost/regions/*.wkt", format = ["sdist", "wheel"] },
+    { path = "spost/data/*.json", format = ["sdist", "wheel"] },
+]
 
 [tool.poetry.group.dev.dependencies]
 ipykernel = "*"

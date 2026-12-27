@@ -189,6 +189,58 @@ def test_extract_stations_parses(tmp_path: pathlib.Path):
     assert bound.kwargs["staout_indices"] == [1, 2]
 
 
+def test_extract_ugrid_parses(tmp_path: pathlib.Path):
+    src = tmp_path / "run"
+    src.mkdir()
+    output = tmp_path / "mesh.nc"
+    cmd, bound, _ = app.parse_args(
+        ["extract", "ugrid", "--input-path", str(src), "--output-path", str(output), "--overwrite"]
+    )
+    assert cmd.__name__ == "ugrid"
+    assert bound.arguments["input_path"] == src
+    assert bound.arguments["output_path"] == output
+    assert bound.arguments["overwrite"] is True
+
+
+def test_extract_cmems_grid_parses(tmp_path: pathlib.Path):
+    src = tmp_path / "cmems.nc"
+    src.touch()
+    output = tmp_path / "grid.nc"
+    cmd, bound, _ = app.parse_args(
+        ["extract", "cmems-grid", "--input-path", str(src), "--output-path", str(output), "--var-name", "thetao"]
+    )
+    assert cmd.__name__ == "cmems_grid"
+    assert bound.arguments["input_path"] == src
+    assert bound.arguments["var_name"] == "thetao"
+
+
+def test_extract_sst_regrid_parses(tmp_path: pathlib.Path):
+    src = tmp_path / "r1205"
+    src.mkdir()
+    weights = tmp_path / "weights.nc"
+    weights.touch()
+    cmems = tmp_path / "cmems"
+    cmems.mkdir()
+    output = tmp_path / "sst.zarr"
+    cmd, bound, _ = app.parse_args(
+        [
+            "extract", "sst-regrid", "--input-path", str(src),
+            "--weights-path", str(weights), "--cmems-path", str(cmems),
+            "--output-path", str(output), "--frequency", "daily", "--block", "6",
+            "--allow-missing-fraction", "--overwrite",
+        ]
+    )
+    bound.apply_defaults()
+    assert cmd.__name__ == "sst_regrid"
+    assert bound.arguments["input_path"] == src
+    assert bound.arguments["output_path"] == output
+    assert bound.arguments["frequency"] == "daily"
+    assert bound.arguments["block"] == 6
+    assert bound.arguments["allow_missing_fraction"] is True
+    assert bound.arguments["overwrite"] is True
+    assert bound.arguments["model_version"] is None
+
+
 # ---------------------------------------------------------------------------
 # plot
 # ---------------------------------------------------------------------------

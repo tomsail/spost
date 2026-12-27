@@ -5935,6 +5935,7 @@ files = [
 [extras]
 complete = ["colorcet", "dask", "datashader", "ioc-cleanup", "jinja2", "joblib", "matplotlib", "netcdf4", "netcdf4", "pandas", "pillow", "pyarrow", "pytides2", "pytmd", "searvey", "seastats"]
 image = ["colorcet", "datashader", "pillow"]
+regrid = ["scipy"]
 schism = ["dask", "netcdf4"]
 storms = ["detide", "ioc-cleanup", "pandas"]
 tide = ["pyshtools", "pytmd", "scipy"]
@@ -5943,4 +5944,4 @@ validate = ["ioc-cleanup", "jinja2", "joblib", "matplotlib", "netcdf4", "pandas"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.13,<4.0"
-content-hash = "a210ac01b1c9e12c345cd437d9358457fc9a285db509ece696d89984521b2d45"
+content-hash = "8700ca34ae10edd204572ad1021786cd452c8ee0af3773fe322be143b480fa99"

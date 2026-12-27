@@ -5,13 +5,16 @@ from cyclopts import Group
 from cyclopts.types import ResolvedExistingFile
 
 from ._cli import clip
+from ._cli import cmems_grid
 from ._cli import sal
+from ._cli import sst_regrid
 from ._cli import stations
 from ._cli import storm_max
 from ._cli import tide
 from ._cli import to_mp4
 from ._cli import to_pngs
 from ._cli import to_zarr
+from ._cli import ugrid
 from .validate._cli import compare_cmd
 from .validate._cli import fetch_obs_cmd
 from .validate._cli import report_cmd
@@ -55,6 +58,9 @@ report_group = Group("Reporting", sort_key=2)
 auto_group = Group("Auto", sort_key=3)
 
 _ = extract_app.command(to_zarr, group=convert_group)
+_ = extract_app.command(ugrid, group=extract2D_group, help="Export an ESMF-ready SCHISM UGRID mesh")
+_ = extract_app.command(cmems_grid, group=extract2D_group, help="Export an ESMF-ready CMEMS CF grid")
+_ = extract_app.command(sst_regrid, group=extract2D_group, help="Aggregate and conservatively regrid SCHISM SST")
 _ = extract_app.command(stations, group=extract1D_group)
 _ = extract_app.command(clip, group=extract2D_group)
 _ = extract_app.command(tide, group=extract2D_group)

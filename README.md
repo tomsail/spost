@@ -143,6 +143,43 @@ When both `depth_average_velocity_x` and `depth_average_velocity_y` are written,
 `velocity_magnitude` (m s-1) and `velocity_angle` (degrees, `atan2(vy, vx)` math
 convention) are derived and added to the store automatically.
 
+#### SST regridding against CMEMS
+
+Install the `regrid` extra and prepare the two ESMF grids once per mesh/grid pair:
+
+```bash
+spost extract ugrid --input-path r1205/runs --output-path schism_ugrid.nc
+spost extract cmems-grid --input-path mercatorglorys12v1_gl12_mean_201911.nc \
+    --output-path glorys_grid.nc
+```
+
+`ugrid` writes scalar UGRID topology, CF coordinates, spherical counterclockwise
+connectivity, and spherical face centers. `cmems-grid` reconstructs regular
+`float64` coordinates and cell bounds, clamps latitude bounds to ±90°, and stores
+an unpacked surface `thetao` mask for `--dst_missingvalue thetao`.
+
+After generating conservative ESMF weights, aggregate and regrid a run:
+
+```bash
+spost extract sst-regrid --input-path r1205/runs \
+    --weights-path weights_r1205_to_glorys12_conserve2nd.nc \
+    --cmems-path /data/cmems/monthly --cmems-pattern '*.nc' \
+    --model-version r1205 --frequency monthly \
+    --output-path sst_comparison.zarr
+```
+
+Use `--frequency daily` for calendar-day means. Each period is averaged on SCHISM
+nodes before one sparse multiplication; top-layer missing sentinels are excluded.
+The Zarr v3 store contains `sst_model`, shared `sst_cmems`, unthresholded `frac_b`,
+and `cos(latitude)`-weighted bias/RMSE for Global and each bundled maritime sector.
+Re-run with another `--model-version` to append a model. New observation periods
+must be later than existing store times; use `--overwrite` to recompute an
+existing model/period pair.
+
+Keep `frac_b` by generating full ESMF weight files (omit `--weight_only`). A
+fracarea `--weight_only` file is accepted only with `--allow-missing-fraction`,
+which explicitly stores binary mapped coverage instead of ESMF `frac_b`.
+
 ### Plot
 
 #### To-PNGs
