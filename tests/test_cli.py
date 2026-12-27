@@ -202,6 +202,18 @@ def test_extract_ugrid_parses(tmp_path: pathlib.Path):
     assert bound.arguments["overwrite"] is True
 
 
+def test_extract_ugrid_accepts_hgrid_without_run_directory(tmp_path: pathlib.Path):
+    hgrid = tmp_path / "hgrid.gr3"
+    hgrid.touch()
+    cmd, bound, _ = app.parse_args(
+        ["extract", "ugrid", "--hgrid-path", str(hgrid)]
+    )
+    bound.apply_defaults()
+    assert cmd.__name__ == "ugrid"
+    assert bound.arguments["input_path"] is None
+    assert bound.arguments["hgrid_path"] == hgrid
+
+
 def test_extract_cmems_grid_parses(tmp_path: pathlib.Path):
     src = tmp_path / "cmems.nc"
     src.touch()
@@ -219,6 +231,8 @@ def test_extract_sst_regrid_parses(tmp_path: pathlib.Path):
     src.mkdir()
     weights = tmp_path / "weights.nc"
     weights.touch()
+    hgrid = tmp_path / "hgrid.gr3"
+    hgrid.touch()
     cmems = tmp_path / "cmems"
     cmems.mkdir()
     output = tmp_path / "sst.zarr"
@@ -226,6 +240,7 @@ def test_extract_sst_regrid_parses(tmp_path: pathlib.Path):
         [
             "extract", "sst-regrid", "--input-path", str(src),
             "--weights-path", str(weights), "--cmems-path", str(cmems),
+            "--hgrid-path", str(hgrid),
             "--output-path", str(output), "--frequency", "daily", "--block", "6",
             "--allow-missing-fraction", "--overwrite",
         ]
@@ -239,6 +254,7 @@ def test_extract_sst_regrid_parses(tmp_path: pathlib.Path):
     assert bound.arguments["allow_missing_fraction"] is True
     assert bound.arguments["overwrite"] is True
     assert bound.arguments["model_version"] is None
+    assert bound.arguments["hgrid_path"] == hgrid
 
 
 # ---------------------------------------------------------------------------

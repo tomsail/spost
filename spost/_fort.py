@@ -50,6 +50,8 @@ def read_fort14(path: str | pathlib.Path) -> xr.Dataset:
 
     # Element table: id, nvertices(=3), n1, n2, n3  (NE rows after the nodes)
     elems = np.loadtxt(path, skiprows=2 + nn, max_rows=ne, dtype="int64")
+    if np.any(elems[:, 1] != 3):
+        raise ValueError("The fort.14/GR3 reader only supports triangular elements")
     faces = elems[:, 2:5]  # 1-based node indices, keep 1-based for SCHISM convention
 
     ds = xr.Dataset(

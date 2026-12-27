@@ -47,6 +47,21 @@ def _write_run(path: pathlib.Path, base: list[float]) -> pathlib.Path:
     return path
 
 
+def _write_hgrid(path: pathlib.Path) -> pathlib.Path:
+    lines = [
+        "synthetic mesh",
+        "2 4",
+        *(
+            f"{i + 1} {lon} {lat} 0.0"
+            for i, (lon, lat) in enumerate([(0, 0), (1, 0), (1, 1), (0, 1)])
+        ),
+        "1 3 1 2 3",
+        "2 3 1 3 4",
+    ]
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
 def _write_cmems(
     path: pathlib.Path, values: list[float], monthly: bool = False
 ) -> pathlib.Path:
@@ -114,6 +129,7 @@ def synthetic_case(tmp_path: pathlib.Path):
         "run": _write_run(tmp_path / "run", [0, 2, 10, 14, 20, 24]),
         "cmems": _write_cmems(tmp_path / "cmems.nc", [3, 14, 24, 34]),
         "weights": _write_weights(tmp_path / "weights.nc"),
+        "hgrid": _write_hgrid(tmp_path / "hgrid.gr3"),
         "sectors": _write_sectors(tmp_path / "sectors.json"),
         "store": tmp_path / "comparison.zarr",
         "tmp": tmp_path,
@@ -134,6 +150,14 @@ def test_real_schism_mesh_exports_strict_ugrid(
         dateline = np.abs(ds["face_lon"].values) > 179.0
         assert dateline.any()
         assert np.all(np.abs(ds["face_lat"].values) <= 90.0)
+
+    hgrid_output = export_schism_ugrid(
+        None,
+        tmp_path / "mesh_from_hgrid.nc",
+        hgrid_path=pimesh0_root / "20200101.00" / "hgrid.gr3",
+    )
+    with xr.open_dataset(hgrid_output, mask_and_scale=False) as ds:
+        assert ds["face_nodes"].shape == (5839, 3)
 
 
 def test_ugrid_orientation_and_face_center_cross_dateline(tmp_path: pathlib.Path):
@@ -233,6 +257,7 @@ def test_daily_regrid_and_multi_model_time_upsert(synthetic_case):
         "r0001",
         frequency="daily",
         sectors_path=case["sectors"],
+        hgrid_path=case["hgrid"],
         block=1,
         face_block=1,
     )

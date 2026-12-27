@@ -95,23 +95,61 @@ def to_zarr(
 
 def ugrid(
     *,
-    input_path: ExistingPath,
-    output_path: pathlib.Path = pathlib.Path("schism_ugrid.nc"),
-    pattern: str = "temperature_*.nc",
-    overwrite: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+    input_path: Annotated[
+        ExistingPath | None,
+        cyclopts.Parameter(
+            help="SCHISM run directory or Zarr store containing the mesh. Required unless --hgrid-path is used."
+        ),
+    ] = None,
+    hgrid_path: Annotated[
+        ExistingPath | None,
+        cyclopts.Parameter(
+            help="Triangular SCHISM hgrid.gr3 file. When supplied, it is the mesh source and --input-path is not needed."
+        ),
+    ] = None,
+    output_path: Annotated[
+        pathlib.Path,
+        cyclopts.Parameter(help="NetCDF file to create in strict UGRID format for ESMF_RegridWeightGen -s."),
+    ] = pathlib.Path("schism_ugrid.nc"),
+    pattern: Annotated[
+        str,
+        cyclopts.Parameter(
+            help="Output filename glob searched recursively under --input-path when reading the embedded mesh; not a shell-expanded file list."
+        ),
+    ] = "temperature_*.nc",
+    overwrite: Annotated[
+        bool, cyclopts.Parameter(negative=(), help="Replace the output NetCDF file if it already exists.")
+    ] = False,
 ) -> None:
     from spost._regrid import export_schism_ugrid
 
-    export_schism_ugrid(input_path, output_path, pattern=pattern, overwrite=overwrite)
+    export_schism_ugrid(
+        input_path, output_path, pattern=pattern, hgrid_path=hgrid_path, overwrite=overwrite
+    )
     print(output_path)
 
 
 def cmems_grid(
     *,
-    input_path: ExistingPath,
-    output_path: pathlib.Path = pathlib.Path("glorys_grid.nc"),
-    var_name: str = "thetao",
-    overwrite: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+    input_path: Annotated[
+        ExistingPath,
+        cyclopts.Parameter(
+            help="One CMEMS/GLORYS NetCDF file, such as mercatorglorys12v1_gl12_mean_201911.nc. Its coordinates and surface mask define the target grid."
+        ),
+    ],
+    output_path: Annotated[
+        pathlib.Path,
+        cyclopts.Parameter(help="Lightweight NetCDF CF grid to create for ESMF_RegridWeightGen -d."),
+    ] = pathlib.Path("glorys_grid.nc"),
+    var_name: Annotated[
+        str,
+        cyclopts.Parameter(
+            help="3D/4D CMEMS variable used for the surface land mask; its first time and depth levels are selected."
+        ),
+    ] = "thetao",
+    overwrite: Annotated[
+        bool, cyclopts.Parameter(negative=(), help="Replace the output NetCDF file if it already exists.")
+    ] = False,
 ) -> None:
     from spost._regrid import export_cmems_cfgrid
 
@@ -121,23 +159,109 @@ def cmems_grid(
 
 def sst_regrid(
     *,
-    input_path: ExistingPath,
-    weights_path: ExistingPath,
-    cmems_path: ExistingPath,
-    output_path: pathlib.Path = pathlib.Path("sst_comparison.zarr"),
-    model_version: str | None = None,
-    pattern: str = "temperature_*.nc",
-    cmems_pattern: str = "*.nc",
-    cmems_variable: str = "thetao",
-    frequency: str = "monthly",
-    sectors_path: ExistingPath | None = None,
-    block: int = 12,
-    face_block: int = 250_000,
-    clevel: int = 3,
-    exclude_last: int = 0,
-    mask_missing: bool = True,
-    allow_missing_fraction: Annotated[bool, cyclopts.Parameter(negative=())] = False,
-    overwrite: Annotated[bool, cyclopts.Parameter(negative=())] = False,
+    input_path: Annotated[
+        ExistingPath,
+        cyclopts.Parameter(
+            help="SCHISM run directory or temperature Zarr store. A run directory is searched recursively for --pattern; it is not the hgrid.gr3 file itself."
+        ),
+    ],
+    weights_path: Annotated[
+        ExistingPath,
+        cyclopts.Parameter(
+            help="ESMF_RegridWeightGen NetCDF file matching this SCHISM mesh and the CMEMS grid. Use full weights without --weight_only to retain frac_b."
+        ),
+    ],
+    cmems_path: Annotated[
+        ExistingPath,
+        cyclopts.Parameter(
+            help="One CMEMS NetCDF file or a directory searched recursively with --cmems-pattern. These files supply comparison SST and timestamps."
+        ),
+    ],
+    output_path: Annotated[
+        pathlib.Path,
+        cyclopts.Parameter(
+            help="Zarr v3 comparison store to create or extend with another model or later CMEMS periods."
+        ),
+    ] = pathlib.Path("sst_comparison.zarr"),
+    model_version: Annotated[
+        str | None,
+        cyclopts.Parameter(
+            help="Model label stored on the model coordinate, e.g. r1205. Defaults to the last rNNNN component of --input-path."
+        ),
+    ] = None,
+    hgrid_path: Annotated[
+        ExistingPath | None,
+        cyclopts.Parameter(
+            help="Optional triangular hgrid.gr3 mesh override. Its node/element counts must match the SCHISM output; otherwise the embedded NetCDF/Zarr mesh is used."
+        ),
+    ] = None,
+    pattern: Annotated[
+        str,
+        cyclopts.Parameter(
+            help="SCHISM temperature filename glob searched recursively under --input-path. Quote it to prevent shell expansion, e.g. 'temperature_*.nc'."
+        ),
+    ] = "temperature_*.nc",
+    cmems_pattern: Annotated[
+        str,
+        cyclopts.Parameter(
+            help="CMEMS filename glob used when --cmems-path is a directory, e.g. 'mercatorglorys12v1_gl12_mean_*.nc'. Ignored for a single file."
+        ),
+    ] = "*.nc",
+    cmems_variable: Annotated[
+        str,
+        cyclopts.Parameter(help="CMEMS temperature variable; the surface depth level is selected."),
+    ] = "thetao",
+    frequency: Annotated[
+        str,
+        cyclopts.Parameter(
+            help="Calendar aggregation period: monthly/MS or daily/D. CMEMS timestamps select the periods and are retained in the output store."
+        ),
+    ] = "monthly",
+    sectors_path: Annotated[
+        ExistingPath | None,
+        cyclopts.Parameter(
+            help="Optional maritime-sector GeoJSON for basin summaries. Defaults to the bundled world_maritime_sectors.json."
+        ),
+    ] = None,
+    block: Annotated[
+        int,
+        cyclopts.Parameter(
+            help="Number of SCHISM time steps read per aggregation slab. Reduce it to lower memory; it does not change the temporal mean."
+        ),
+    ] = 12,
+    face_block: Annotated[
+        int,
+        cyclopts.Parameter(help="Number of mesh elements processed per node-to-element averaging block."),
+    ] = 250_000,
+    clevel: Annotated[
+        int, cyclopts.Parameter(help="Zstd compression level for the output Zarr arrays (1-9).")
+    ] = 3,
+    exclude_last: Annotated[
+        int,
+        cyclopts.Parameter(
+            help="Drop the last N natsorted SCHISM temperature files, useful when the latest segment is still being written."
+        ),
+    ] = 0,
+    mask_missing: Annotated[
+        bool,
+        cyclopts.Parameter(
+            help="Convert SCHISM missing_value/_FillValue sentinels to NaN before averaging; use --no-mask-missing to retain raw values."
+        ),
+    ] = True,
+    allow_missing_fraction: Annotated[
+        bool,
+        cyclopts.Parameter(
+            negative=(),
+            help="Allow fracarea --weight_only files without frac_b, storing binary mapped coverage instead. Not recommended for coastal fraction thresholds.",
+        ),
+    ] = False,
+    overwrite: Annotated[
+        bool,
+        cyclopts.Parameter(
+            negative=(),
+            help="Recompute existing model/period pairs. Without it, only new or incomplete pairs are written.",
+        ),
+    ] = False,
 ) -> None:
     from spost._regrid import regrid_sst
     from spost._storm_max import infer_model_version
@@ -149,6 +273,7 @@ def sst_regrid(
         store_path=output_path,
         model=model_version or infer_model_version(input_path),
         pattern=pattern,
+        hgrid_path=hgrid_path,
         cmems_pattern=cmems_pattern,
         cmems_variable=cmems_variable,
         frequency=frequency,

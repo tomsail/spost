@@ -16,6 +16,7 @@ import xarray as xr
 import zarr
 from shapely.geometry import shape
 
+from ._fort import read_fort14
 from ._to_zarr import find_nc_variable
 from ._to_zarr import get_compressor
 from ._to_zarr import mask_missing_values
@@ -158,27 +159,51 @@ def _mesh_from_dataset(ds: xr.Dataset, block: int = 250_000) -> SchismMesh:
     return SchismMesh(lon, lat, faces, face_lon, face_lat, ds[NODE_X].dims[0])
 
 
+def _mesh_from_hgrid(
+    path: pathlib.Path, reference: xr.Dataset | None = None, block: int = 250_000
+) -> SchismMesh:
+    with read_fort14(path) as grid:
+        mesh = _mesh_from_dataset(grid, block=block)
+        if reference is not None:
+            n_nodes = reference[NODE_X].size
+            n_faces = reference[FACE_NODES].shape[0]
+            if len(mesh.lon) != n_nodes or len(mesh.faces) != n_faces:
+                raise ValueError(
+                    f"{path} has {len(mesh.lon)} nodes/{len(mesh.faces)} faces, but the SCHISM "
+                    f"output has {n_nodes} nodes/{n_faces} faces"
+                )
+    return mesh
+
+
 def export_schism_ugrid(
-    input_path: pathlib.Path,
+    input_path: pathlib.Path | None,
     output_path: pathlib.Path,
     pattern: str = "temperature_*.nc",
+    hgrid_path: pathlib.Path | None = None,
     overwrite: bool = False,
 ) -> pathlib.Path:
-    input_path = pathlib.Path(input_path)
     output_path = pathlib.Path(output_path)
     _check_output(output_path, overwrite)
-    if _is_zarr(input_path):
-        ds = xr.open_zarr(
-            input_path, chunks=None, consolidated=False, mask_and_scale=False
-        )
-    elif input_path.is_file():
-        ds = xr.open_dataset(input_path, mask_and_scale=False)
+    if hgrid_path is not None:
+        mesh = _mesh_from_hgrid(pathlib.Path(hgrid_path))
     else:
-        ds = xr.open_dataset(_first_run_file(input_path, pattern), mask_and_scale=False)
-    try:
-        mesh = _mesh_from_dataset(ds)
-    finally:
-        ds.close()
+        if input_path is None:
+            raise ValueError("Provide input_path or hgrid_path")
+        input_path = pathlib.Path(input_path)
+        if _is_zarr(input_path):
+            ds = xr.open_zarr(
+                input_path, chunks=None, consolidated=False, mask_and_scale=False
+            )
+        elif input_path.is_file():
+            ds = xr.open_dataset(input_path, mask_and_scale=False)
+        else:
+            ds = xr.open_dataset(
+                _first_run_file(input_path, pattern), mask_and_scale=False
+            )
+        try:
+            mesh = _mesh_from_dataset(ds)
+        finally:
+            ds.close()
     connectivity = np.where(mesh.faces >= 0, mesh.faces + 1, -1).astype(np.int32)
     out = xr.Dataset(
         data_vars={
@@ -920,6 +945,7 @@ def regrid_sst(
     store_path: pathlib.Path,
     model: str,
     pattern: str = "temperature_*.nc",
+    hgrid_path: pathlib.Path | None = None,
     cmems_pattern: str = "*.nc",
     cmems_variable: str = "thetao",
     frequency: str = "monthly",
@@ -957,7 +983,12 @@ def regrid_sst(
         cmems_times = pd.DatetimeIndex(cmems_da["time"].values)
         if not cmems_times.is_monotonic_increasing or not cmems_times.is_unique:
             raise ValueError("CMEMS timestamps must be strictly increasing and unique")
-        mesh = _mesh_from_dataset(schism_ds, block=face_block)
+        if hgrid_path is None:
+            mesh = _mesh_from_dataset(schism_ds, block=face_block)
+        else:
+            mesh = _mesh_from_hgrid(
+                pathlib.Path(hgrid_path), reference=schism_ds, block=face_block
+            )
         temperature = _temperature_da(schism_ds, mesh.node_dim)
         model_times, temperature = _unique_model_times(schism_ds, temperature)
         targets = []

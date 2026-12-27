@@ -58,9 +58,21 @@ report_group = Group("Reporting", sort_key=2)
 auto_group = Group("Auto", sort_key=3)
 
 _ = extract_app.command(to_zarr, group=convert_group)
-_ = extract_app.command(ugrid, group=extract2D_group, help="Export an ESMF-ready SCHISM UGRID mesh")
-_ = extract_app.command(cmems_grid, group=extract2D_group, help="Export an ESMF-ready CMEMS CF grid")
-_ = extract_app.command(sst_regrid, group=extract2D_group, help="Aggregate and conservatively regrid SCHISM SST")
+_ = extract_app.command(
+    ugrid,
+    group=extract2D_group,
+    help="Export hgrid.gr3 or an embedded SCHISM NetCDF/Zarr mesh as an ESMF-ready UGRID file",
+)
+_ = extract_app.command(
+    cmems_grid,
+    group=extract2D_group,
+    help="Build an ESMF-ready CF grid and surface land mask from one CMEMS NetCDF file",
+)
+_ = extract_app.command(
+    sst_regrid,
+    group=extract2D_group,
+    help="Aggregate SCHISM SST by CMEMS period and apply precomputed ESMF conservative weights",
+)
 _ = extract_app.command(stations, group=extract1D_group)
 _ = extract_app.command(clip, group=extract2D_group)
 _ = extract_app.command(tide, group=extract2D_group)

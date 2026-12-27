@@ -145,40 +145,149 @@ convention) are derived and added to the store automatically.
 
 #### SST regridding against CMEMS
 
-Install the `regrid` extra and prepare the two ESMF grids once per mesh/grid pair:
+The pipeline has four explicit inputs and three intermediate artifacts:
+
+```text
+r1205/
+├── hgrid.gr3                              # optional mesh-source override
+└── runs/
+    └── 20200101.00/
+        └── outputs/
+            ├── temperature_1.nc           # --pattern 'temperature_*.nc'
+            ├── temperature_2.nc
+            └── ...
+
+/data/cmems/monthly/
+├── mercatorglorys12v1_gl12_mean_201911.nc # --cmems-pattern 'mercator*.nc'
+└── ...
+
+schism_ugrid.nc                            # 1. SCHISM source grid
+glorys_grid.nc                             # 2. CMEMS destination grid
+weights_r1205_to_glorys12_conserve2nd.nc    # 3. ESMF weights
+sst_comparison.zarr/                       # 4. final comparison store
+```
+
+Install the scientific dependency extra with `pip install 'spost[regrid]'`.
+
+##### 1. Export the SCHISM source grid
+
+With a triangular `hgrid.gr3`, pass it directly; no SCHISM NetCDF output is needed
+for this step:
 
 ```bash
-spost extract ugrid --input-path r1205/runs --output-path schism_ugrid.nc
-spost extract cmems-grid --input-path mercatorglorys12v1_gl12_mean_201911.nc \
+spost extract ugrid \
+    --hgrid-path r1205/hgrid.gr3 \
+    --output-path schism_ugrid.nc
+```
+
+Alternatively, read the mesh embedded in a SCHISM output file or Zarr store. In
+this form, `--input-path` is the **run root**, not the path to `hgrid.gr3`:
+
+```bash
+spost extract ugrid \
+    --input-path r1205/runs \
+    --pattern 'temperature_*.nc' \
+    --output-path schism_ugrid.nc
+```
+
+`--pattern` is a filename glob searched recursively below `--input-path`; quote
+it so the shell does not expand it. The first naturally sorted matching file
+supplies `SCHISM_hgrid_node_x/y` and `SCHISM_hgrid_face_nodes`. If no temperature
+files match, `out2d_*.nc` is tried. A direct `--hgrid-path` currently supports
+triangular GR3 meshes; for mixed triangle/quad meshes, use the embedded NetCDF
+mesh instead.
+
+The command normalizes the mesh to scalar UGRID topology, CF coordinates,
+spherical counterclockwise connectivity, and spherical face centers. Existing
+outputs are protected unless `--overwrite` is supplied.
+
+##### 2. Export the CMEMS destination grid
+
+```bash
+spost extract cmems-grid \
+    --input-path /data/cmems/monthly/mercatorglorys12v1_gl12_mean_201911.nc \
+    --var-name thetao \
     --output-path glorys_grid.nc
 ```
 
-`ugrid` writes scalar UGRID topology, CF coordinates, spherical counterclockwise
-connectivity, and spherical face centers. `cmems-grid` reconstructs regular
-`float64` coordinates and cell bounds, clamps latitude bounds to ±90°, and stores
-an unpacked surface `thetao` mask for `--dst_missingvalue thetao`.
+Here `--input-path` is **one CMEMS NetCDF file**, not a directory. The command
+uses its longitude/latitude coordinates and the first time and depth levels of
+`--var-name` to construct regular `float64` cell coordinates, cell bounds, and an
+unpacked surface land mask. Latitude bounds are clamped to ±90°. The resulting
+`glorys_grid.nc` is suitable for `--dst_type CFGRID --dst_missingvalue thetao`.
 
-After generating conservative ESMF weights, aggregate and regrid a run:
+##### 3. Generate the ESMF weights on the HPC
+
+Run `ESMF_RegridWeightGen` in the HPC ESMF module environment, separately from
+the Python environment. For example:
 
 ```bash
-spost extract sst-regrid --input-path r1205/runs \
+srun ESMF_RegridWeightGen \
+    -s schism_ugrid.nc --src_type UGRID \
+    -d glorys_grid.nc --dst_type CFGRID --dst_missingvalue thetao \
+    -w weights_r1205_to_glorys12_conserve2nd.nc \
+    -m conserve2nd --norm_type fracarea \
+    --ignore_unmapped --netcdf4
+```
+
+The source mesh, mesh ordering, and destination grid must be the same ones used
+in the next step. **Omit `--weight_only`** to retain `frac_b` for coastal
+coverage masking. A fracarea weight-only file can only be used with the explicit
+`--allow-missing-fraction` fallback, which stores binary mapped coverage rather
+than the actual ESMF fraction.
+
+##### 4. Aggregate SCHISM SST and apply the weights
+
+```bash
+spost extract sst-regrid \
+    --input-path r1205/runs \
+    --hgrid-path r1205/hgrid.gr3 \
+    --pattern 'temperature_*.nc' \
     --weights-path weights_r1205_to_glorys12_conserve2nd.nc \
-    --cmems-path /data/cmems/monthly --cmems-pattern '*.nc' \
-    --model-version r1205 --frequency monthly \
+    --cmems-path /data/cmems/monthly \
+    --cmems-pattern 'mercatorglorys12v1_gl12_mean_*.nc' \
+    --cmems-variable thetao \
+    --model-version r1205 \
+    --frequency monthly \
     --output-path sst_comparison.zarr
 ```
 
-Use `--frequency daily` for calendar-day means. Each period is averaged on SCHISM
-nodes before one sparse multiplication; top-layer missing sentinels are excluded.
-The Zarr v3 store contains `sst_model`, shared `sst_cmems`, unthresholded `frac_b`,
-and `cos(latitude)`-weighted bias/RMSE for Global and each bundled maritime sector.
-Re-run with another `--model-version` to append a model. New observation periods
-must be later than existing store times; use `--overwrite` to recompute an
-existing model/period pair.
+For this command, the inputs have distinct roles:
 
-Keep `frac_b` by generating full ESMF weight files (omit `--weight_only`). A
-fracarea `--weight_only` file is accepted only with `--allow-missing-fraction`,
-which explicitly stores binary mapped coverage instead of ESMF `frac_b`.
+- `--input-path` is the SCHISM run root, a single temperature NetCDF, or a
+  temperature Zarr store. A run root is searched recursively using `--pattern`.
+- `--hgrid-path` is optional. Supplying it makes `hgrid.gr3` the mesh source;
+  its node and element counts must match the temperature output. Omit it to use
+  the mesh embedded in the NetCDF/Zarr input.
+- `--pattern` selects the SCHISM temperature files, normally
+  `'temperature_*.nc'`. `--exclude-last N` drops the last N naturally sorted
+  files when the newest run segment is incomplete.
+- `--weights-path` is the ESMF NetCDF file generated in step 3.
+- `--cmems-path` accepts either one CMEMS file or a directory. For a directory,
+  `--cmems-pattern` selects the files recursively, for example
+  `'mercatorglorys12v1_gl12_mean_*.nc'` instead of the broader default `'*.nc'`.
+- `--frequency monthly` aggregates over the calendar month containing each
+  CMEMS timestamp; use `daily`/`D` for calendar-day means. The output keeps the
+  CMEMS timestamps.
+- `--model-version` is the model coordinate label. If omitted, it is inferred
+  from the last `rNNNN` component of `--input-path`.
+
+Surface-layer values are averaged on SCHISM nodes before conversion to element
+means and one sparse multiplication per CMEMS period. Missing-value sentinels
+are excluded by default. `--block` controls the number of time steps read at
+once and `--face-block` controls the element-averaging block size; neither
+changes the resulting mean.
+
+The Zarr v3 store contains `sst_model`, shared `sst_cmems`, per-model
+unthresholded `frac_b`, and `cos(latitude)`-weighted `basin_bias`/`basin_rmse`
+for Global and each bundled maritime sector. Re-run with another
+`--model-version` to append a model. New observation periods must be later than
+existing store times. Completed pairs are skipped on a normal rerun, incomplete
+pairs are resumed, and `--overwrite` forces recomputation.
+
+Use `spost extract ugrid --help`, `spost extract cmems-grid --help`, and
+`spost extract sst-regrid --help` for the complete option descriptions and
+defaults.
 
 ### Plot
 
