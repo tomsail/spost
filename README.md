@@ -191,7 +191,9 @@ spost extract ugrid \
 ```
 
 `--pattern` is a filename glob searched recursively below `--input-path`; quote
-it so the shell does not expand it. The first naturally sorted matching file
+it so the shell does not expand it. For `extract ugrid`, `--input-path` and
+`--hgrid-path` are mutually exclusive and exactly one mesh source is required.
+The first naturally sorted matching file
 supplies `SCHISM_hgrid_node_x/y` and `SCHISM_hgrid_face_nodes`. If no temperature
 files match, `out2d_*.nc` is tried. A direct `--hgrid-path` currently supports
 triangular GR3 meshes; for mixed triangle/quad meshes, use the embedded NetCDF

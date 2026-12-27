@@ -214,6 +214,22 @@ def test_extract_ugrid_accepts_hgrid_without_run_directory(tmp_path: pathlib.Pat
     assert bound.arguments["hgrid_path"] == hgrid
 
 
+def test_extract_ugrid_rejects_both_mesh_sources(tmp_path: pathlib.Path):
+    src = tmp_path / "run"
+    src.mkdir()
+    hgrid = tmp_path / "hgrid.gr3"
+    hgrid.touch()
+    with pytest.raises(cyclopts.CycloptsError):
+        app.parse_args(
+            [
+                "extract", "ugrid", "--input-path", str(src),
+                "--hgrid-path", str(hgrid),
+            ],
+            exit_on_error=False,
+            print_error=False,
+        )
+
+
 def test_extract_cmems_grid_parses(tmp_path: pathlib.Path):
     src = tmp_path / "cmems.nc"
     src.touch()

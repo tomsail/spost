@@ -93,18 +93,25 @@ def to_zarr(
     )
 
 
+MESH_SOURCE_GROUP = cyclopts.Group(
+    "Mesh Source (choose one)", validator=cyclopts.validators.MutuallyExclusive()
+)
+
+
 def ugrid(
     *,
     input_path: Annotated[
         ExistingPath | None,
         cyclopts.Parameter(
-            help="SCHISM run directory or Zarr store containing the mesh. Required unless --hgrid-path is used."
+            group=MESH_SOURCE_GROUP,
+            help="SCHISM run directory or Zarr store containing the mesh. Mutually exclusive with --hgrid-path; supply exactly one mesh source."
         ),
     ] = None,
     hgrid_path: Annotated[
         ExistingPath | None,
         cyclopts.Parameter(
-            help="Triangular SCHISM hgrid.gr3 file. When supplied, it is the mesh source and --input-path is not needed."
+            group=MESH_SOURCE_GROUP,
+            help="Triangular SCHISM hgrid.gr3 file. Mutually exclusive with --input-path; supply exactly one mesh source."
         ),
     ] = None,
     output_path: Annotated[
@@ -123,6 +130,8 @@ def ugrid(
 ) -> None:
     from spost._regrid import export_schism_ugrid
 
+    if (input_path is None) == (hgrid_path is None):
+        raise ValueError("Provide exactly one mesh source: --input-path or --hgrid-path")
     export_schism_ugrid(
         input_path, output_path, pattern=pattern, hgrid_path=hgrid_path, overwrite=overwrite
     )

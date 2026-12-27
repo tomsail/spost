@@ -184,6 +184,8 @@ def export_schism_ugrid(
 ) -> pathlib.Path:
     output_path = pathlib.Path(output_path)
     _check_output(output_path, overwrite)
+    if (input_path is None) == (hgrid_path is None):
+        raise ValueError("Provide exactly one mesh source: input_path or hgrid_path")
     if hgrid_path is not None:
         mesh = _mesh_from_hgrid(pathlib.Path(hgrid_path))
     else:
